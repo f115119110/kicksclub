@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KicksClub Pass 測試購買</title>
+<style>
+:root { --bg:#101216; --card:#1a1d23; --line:#2c313a; --text:#f2f3f5; --sub:#9aa1ad; --accent:#ff6b2c; }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--text); font-family:system-ui,"PingFang TC","Microsoft JhengHei",sans-serif; line-height:1.6; }
+main { max-width:880px; margin:0 auto; padding:40px 20px; }
+h1 { margin:0; font-size:2rem; }
+p { color:var(--sub); margin:6px 0; }
+.badge { display:inline-block; border:1px solid var(--accent); color:var(--accent); border-radius:99px; padding:2px 12px; font-size:.8rem; }
+.grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(230px,1fr)); gap:16px; margin:28px 0; }
+.card { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:22px; display:flex; flex-direction:column; }
+.card h2 { margin:0; }
+.price { font-size:1.5rem; font-weight:700; margin:12px 0 2px; }
+.left { font-size:.85rem; min-height:1.4em; margin-bottom:16px; }
+button, .btn { margin-top:auto; border:0; border-radius:10px; padding:12px; background:var(--accent); color:#111; font-size:1rem; font-weight:700; cursor:pointer; text-align:center; text-decoration:none; }
+button:disabled { opacity:.45; cursor:default; }
+#status { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px 18px; white-space:pre-line; overflow-wrap:anywhere; }
+#status:empty { display:none; }
+a { color:var(--accent); }
+a.btn { color:#111; display:inline-block; padding:10px 18px; }
+[hidden] { display:none !important; }
+footer { margin-top:28px; font-size:.85rem; overflow-wrap:anywhere; }
+</style>
+</head>
+<body>
+<main>
+<span class="badge">Sepolia 測試網 · 不使用真錢</span>
+<h1>KicksClub 會員 Pass</h1>
+<p>選一個等級，按一下，在錢包裡確認即可。</p>
+
+<div id="nowallet" hidden>
+<p>這個瀏覽器沒有偵測到錢包。電腦請安裝 MetaMask 擴充功能後重新整理；手機請用下面的按鈕在 MetaMask App 裡開啟。</p>
+<a class="btn" id="deeplink">在 MetaMask App 開啟</a>
+</div>
+
+<div class="grid">
+<section class="card">
+<h2>Rookie</h2>
+<div class="price">免費</div>
+<p class="left" id="left1">每個錢包限領一次</p>
+<button data-tier="1">一鍵領取</button>
+</section>
+<section class="card">
+<h2>Pro</h2>
+<div class="price" id="price2">0.01 ETH</div>
+<p class="left" id="left2"></p>
+<button data-tier="2">一鍵購買</button>
+</section>
+<section class="card">
+<h2>Legend</h2>
+<div class="price" id="price3">0.05 ETH</div>
+<p class="left" id="left3"></p>
+<button data-tier="3">一鍵購買</button>
+</section>
+</div>
+
+<div id="status" role="status"></div>
+<div id="txlink"></div>
+
+<footer>
+<p>還需要少量測試 ETH 支付手續費，可搜尋「Sepolia faucet」免費領取。</p>
+<p>合約：<a id="contract" target="_blank" rel="noopener"></a></p>
+</footer>
+</main>
+
+<script>
+const CONTRACT = "0xBfF71dD645e20FBd78cd8CDDBa881B2137C9a9c7";
+const CHAIN_ID = "0xaa36a7"; // Sepolia
+const EXPLORER = "https://eth-sepolia.blockscout.com";
+const SEL = { publicMint:"26092b83", buy:"14107f3c", price:"b7fafcd7", publicMintOpen:"bcc9ca5b",
+hasPublicMinted:"8be61d50", saleCap:"1908054f", saleMinted:"8b95a10c" };
+const TRANSFER = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
+
+const $ = id => document.getElementById(id);
+const buttons = [...document.querySelectorAll("button[data-tier]")];
+const word = v => BigInt(v).toString(16).padStart(64, "0");
+const rpc = (method, params) => window.ethereum.request({ method, params });
+const call = async data => BigInt(await rpc("eth_call", [{ to: CONTRACT, data: "0x" + data }, "latest"]));
+const eth = wei => {
+const s = wei.toString().padStart(19, "0");
+return (s.slice(0, -18) + "." + s.slice(-18)).replace(/\.?0+$/, "") + " ETH";
+};
+const say = text => { $("status").textContent = text; };
+
+$("contract").textContent = CONTRACT;
+$("contract").href = EXPLORER + "/address/" + CONTRACT;
+
+async function ensureSepolia() {
+if (await rpc("eth_chainId") === CHAIN_ID) return;
+await rpc("wallet_switchEthereumChain", [{ chainId: CHAIN_ID }]);
+if (await rpc("eth_chainId") !== CHAIN_ID) throw new Error("請先在錢包切換到 Sepolia 測試網。");
+}
+
+async function refresh() {
+if (!window.ethereum || await rpc("eth_chainId") !== CHAIN_ID) return;
+for (const tier of [2, 3]) {
+const [price, cap, sold] = await Promise.all(
+[SEL.price, SEL.saleCap, SEL.saleMinted].map(s => call(s + word(tier))));
+$("price" + tier).textContent = price ? eth(price) : "暫不開賣";
+$("left" + tier).textContent = "剩餘 " + (cap > sold ? cap - sold : 0n) + " / " + cap;
+}
+}
+
+async function waitReceipt(hash) {
+for (let i = 0; i < 60; i++) {
+const r = await rpc("eth_getTransactionReceipt", [hash]);
+if (r) return r;
+await new Promise(done => setTimeout(done, 3000));
+}
+return null;
+}
+
+async function get(tier) {
+$("txlink").textContent = "";
+say("請在錢包中連接帳戶…");
+const [from] = await rpc("eth_requestAccounts");
+await ensureSepolia();
+
+const tx = { from, to: CONTRACT };
+if (tier === 1) {
+if (!await call(SEL.publicMintOpen)) throw new Error("目前未開放免費領取。");
+if (await call(SEL.hasPublicMinted + word(from))) throw new Error("這個錢包已經領過 Rookie 了。");
+tx.data = "0x" + SEL.publicMint;
+} else {
+const price = await call(SEL.price + word(tier));
+if (!price) throw new Error("這個等級暫不開賣。");
+if (await call(SEL.saleMinted + word(tier)) >= await call(SEL.saleCap + word(tier))) throw new Error("這個等級已售完。");
+if (BigInt(await rpc("eth_getBalance", [from, "latest"])) <= price) throw new Error("測試 ETH 不足（需要價格加手續費）。");
+tx.data = "0x" + SEL.buy + word(tier);
+tx.value = "0x" + price.toString(16);
+}
+
+say("請在錢包中確認交易…");
+const hash = await rpc("eth_sendTransaction", [tx]);
+const link = document.createElement("a");
+link.href = EXPLORER + "/tx/" + hash;
+link.target = "_blank";
+link.rel = "noopener";
+link.textContent = "查看這筆交易";
+$("txlink").replaceChildren(link);
+
+say("交易已送出，等待上鏈…");
+const receipt = await waitReceipt(hash);
+if (!receipt) return say("交易還在處理中，請用下面的連結查看結果。");
+if (receipt.status !== "0x1") throw new Error("交易失敗，沒有取得 Pass。");
+const mint = receipt.logs.find(l => l.address.toLowerCase() === CONTRACT.toLowerCase() && l.topics[0] === TRANSFER);
+const id = mint ? BigInt(mint.topics[3]).toString() : "";
+say("成功！你拿到了 Pass" + (id ? " #" + id : "") + "。\n要在 MetaMask 看到它：NFT 分頁 → 匯入 NFT，填入下方合約地址" + (id ? "與編號 " + id : "") + "。");
+}
+
+buttons.forEach(b => b.addEventListener("click", async () => {
+buttons.forEach(x => x.disabled = true);
+try {
+await get(Number(b.dataset.tier));
+} catch (e) {
+say(e.code === 4001 ? "你取消了操作。"
+: e.code === -32002 ? "錢包有一個待處理的要求，請打開 MetaMask 確認。"
+: e.code === 4902 ? "請先在錢包啟用 Sepolia 測試網。"
+: (e.data && e.data.message) || e.message || "發生錯誤，請再試一次。");
+}
+buttons.forEach(x => x.disabled = false);
+refresh().catch(() => {});
+}));
+
+if (!window.ethereum) {
+$("nowallet").hidden = false;
+buttons.forEach(b => b.disabled = true);
+$("deeplink").href = "https://metamask.app.link/dapp/" + location.host + location.pathname;
+} else {
+window.ethereum.on?.("chainChanged", () => location.reload());
+refresh().catch(() => {});
+}
+</script>
+</body>
+</html>
